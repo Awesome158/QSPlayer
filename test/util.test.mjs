@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { htmlizeWhitespaces, renderGameText, normPath, qspColor } from '../src/util/text.js';
+assert.equal(htmlizeWhitespaces('a\nb'), 'a<br>b');
+assert.equal(htmlizeWhitespaces('<b>x</b> y'), '<b>x</b>&ensp;y');
+assert.equal(htmlizeWhitespaces('a  b'), 'a &ensp;b');
+assert.equal(htmlizeWhitespaces('<a href="x\ny">t</a>'), '<a href="x%0Ay">t</a>');
+assert.equal(renderGameText('<b>&</b>', false), '&lt;b&gt;&amp;&lt;/b&gt;');
+assert.equal(normPath('.\\Img\\Logo.PNG'), 'img/logo.png');
+assert.equal(qspColor(0), null); assert.equal(qspColor(0x0000ff), '#ff0000');
+console.log('util OK');

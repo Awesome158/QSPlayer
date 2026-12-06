@@ -1,0 +1,44 @@
+# start
+$gamename = 'QSPlayer Demo'
+usehtml = 1
+*clr & cla
+*pl '<link rel="stylesheet" href="css/demo.css">'
+*pl '<h1 class="title">QSPlayer demo</h1>'
+*pl '<p>Rendered by a full browser engine: <b>HTML5</b>, <span class="glow">CSS</span>, images and video.</p>'
+*pl '<img class="logo" src="img/logo.png" alt="logo">'
+*pl '<video class="vid" src="video/clip.webm" controls autoplay muted loop></video>'
+*pl '<div class="grid"><div>CSS</div><div>Grid</div><div>Animation</div></div>'
+*pl '<details><summary>HTML5 details element</summary>Expands without engine help.</details>'
+*pl '<canvas id="cv" width="220" height="50"></canvas><script>var g=document.getElementById("cv").getContext("2d");g.fillStyle="#6aa9ff";g.fillRect(6,6,208,38);g.fillStyle="#102";g.font="20px sans-serif";g.fillText("canvas + script OK",20,32)</script>'
+*pl '<p><a href="exec:gt ''links''">An exec: link</a> &middot; <a href="https://example.com">External link</a></p>'
+act 'Pick up the key': addobj 'Key', 'img/key.png' & view 'img/logo.png' & gt 'start'
+act 'Play a sound': play 'sfx/tone.wav' & pl 'Played.'
+act 'Ask my name': $n = $input('Your name?') & msg 'Hello, <<$n>>!'
+act 'Choose from a menu': gt 'menutest'
+act 'Allocate 50 000 values (stress test)': gt 'stress'
+--- start ---
+# links
+*clr
+*pl 'You followed an exec link. Counter: <<cnt>>'
+cnt += 1
+act 'Back': gt 'start'
+--- links ---
+# menutest
+*clr
+killvar '$m'
+$m[0] = 'Apples:pick:'
+$m[1] = 'Pears:pick:'
+menu '$m'
+act 'Back': gt 'start'
+--- menutest ---
+# pick
+*pl 'You picked item <<args[0]>>'
+--- pick ---
+# stress
+*clr
+loop local i = 0 while i < 50000 step i += 1:
+  $big[i] = 'Row ' + str(i) + ' - the quick brown fox jumps over the lazy dog'
+end
+*pl 'Allocated <<arrsize(''$big'')>> rows (several MB of state).'
+act 'Back': gt 'start'
+--- stress ---

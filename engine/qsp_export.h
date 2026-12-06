@@ -1,0 +1,1 @@
+#define QSP_EXTERN

@@ -1,0 +1,5 @@
+.title{font-family:Georgia,serif;letter-spacing:.04em;margin:.2em 0;background:linear-gradient(90deg,#6aa9ff,#ff7ad9);-webkit-background-clip:text;color:transparent}
+.glow{color:#ffd966;text-shadow:0 0 8px #ffb300}.logo{border-radius:12px;box-shadow:0 6px 20px #0008;display:block;margin:8px 0}
+.vid{width:320px;border-radius:8px;display:block;margin:8px 0}details{margin:8px 0;padding:6px 10px;border:1px solid #8886;border-radius:6px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:420px}.grid div{padding:10px;border-radius:8px;background:#6aa9ff33;text-align:center;animation:pulse 2s infinite alternate}
+@keyframes pulse{from{transform:scale(1)}to{transform:scale(1.06)}}

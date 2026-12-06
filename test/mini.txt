@@ -1,0 +1,13 @@
+# start
+$gamename = 'Mini Test'
+usehtml = 1
+*pl '<b>Hello</b> from <i>QSP</i>'
+pl 'Number: ' + (2+3)
+act 'Take sword': addobj 'Sword' & gt 'room2'
+act 'Say hi': msg 'hi there'
+--- start ---
+# room2
+*clr
+*pl 'You are in room 2, with <<$selobj>>'
+act 'Back': gt 'start'
+--- room2 ---
