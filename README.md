@@ -1,0 +1,2 @@
+# QSPlayer
+Electron QSP player
