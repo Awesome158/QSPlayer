@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, session } = require('electron');
 const path = require('path'), fs = require('fs');
 const { start } = require('./server.cjs');
 const root = path.join(__dirname, '..');
@@ -13,7 +13,7 @@ function argTarget() {
 async function createWindow() {
   const target = argTarget();
   // A fixed port keeps the page origin stable between launches; saves, settings and layouts live in origin-scoped storage.
-  const opts = { publicDir: path.join(root, 'public'), localDir: target ? target.dir : null };
+  const opts = { publicDir: path.join(root, 'public'), localDir: target ? target.dir : null, localFile: target ? target.file || null : null };
   try { srv = await start({ ...opts, port: Number(process.env.QSP_PORT) || 41975 }); }
   catch (e) { console.warn(`QSPlayer: port unavailable (${e.code || e.message}); saves and layouts will not persist this session`); srv = await start({ ...opts, port: 0 }); }
   const origin = `http://127.0.0.1:${srv.port}`;
@@ -30,6 +30,9 @@ async function createWindow() {
     if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+
+  win.webContents.on('will-frame-navigate', (e) => { if (!e.isMainFrame && !/^(https?|about|blob|data):/i.test(e.url)) e.preventDefault(); });
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(perm !== 'openExternal' || /^(https?|mailto):/i.test(details.externalURL || '')));
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
   win.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && (i.key === 'F12' || (i.control && i.shift && i.key.toUpperCase() === 'I'))) win.webContents.toggleDevTools(); });
   win.on('closed', () => { win = null; });

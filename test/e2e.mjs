@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process'; import { connect } from './cdp.mjs'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-const PORT = 9400 + Math.floor(Math.random() * 400), out = process.env.OUT || '/tmp/shots-e2e'; fs.mkdirSync(out, { recursive: true });
+import { spawn } from 'node:child_process'; import { connect } from './cdp.mjs'; import { launchElectron, outDir, stop, tmpDir } from './launch.mjs'; import assert from 'node:assert/strict'; import fs from 'node:fs';
+const PORT = 9400 + Math.floor(Math.random() * 400), out = outDir('shots-e2e');
 const target = process.argv[2] || 'public/demo';
-const p = spawn('xvfb-run', ['-a', '-s', '-screen 0 1360x900x24', process.env.EXE || 'node_modules/electron/dist/electron', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=' + PORT, '--user-data-dir=/tmp/qsp-e2e-' + Date.now(), ...(process.env.EXE ? [] : ['.']), target], { stdio: 'ignore', detached: true });
+const p = launchElectron(['--no-sandbox', '--disable-gpu', '--remote-debugging-port=' + PORT, '--user-data-dir=' + tmpDir('qsp-e2e'), target]);
 const c = await connect(PORT); const T = (n, ok) => console.log(ok ? ' PASS' : ' FAIL', n); let failed = 0;
 const check = (n, ok) => { T(n, !!ok); if (!ok) failed++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -71,4 +71,4 @@ try {
 } catch (e) { failed++; console.error('E2E ERROR:', e.message); await c.shot(out + '/fail.png'); console.error(c.logs.slice(-12).join('\n')); }
 const errs = c.logs.filter((l) => /^(error|EXC)/i.test(l)); if (errs.length) { console.log(' console errors:\n  ' + errs.slice(0, 8).join('\n  ')); }
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
-c.close(); try { process.kill(-p.pid, 'SIGKILL'); } catch {} setTimeout(() => process.exit(failed ? 1 : 0), 300);
+c.close(); stop(p); setTimeout(() => process.exit(failed ? 1 : 0), 300);

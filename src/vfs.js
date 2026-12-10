@@ -4,7 +4,12 @@ export class GameFS {
   constructor(label = '') { this.sid = Math.random().toString(36).slice(2, 10) + (++sidCounter); this.label = label; this.map = new Map(); this.dirHandle = null; }
   add(path, src) { path = path.replace(/\\/g, '/').replace(/^\/+/, ''); this.map.set(normPath(path), { path, ...(typeof src.getFile === 'function' ? { handle: src } : { file: src }) }); }
   get size() { return this.map.size; }
-  entry(name) { let e = this.map.get(normPath(name)); if (e) return e; try { e = this.map.get(normPath(decodeURIComponent(name))); } catch {} return e || null; }
+  entry(name) {
+    let e = this.map.get(normPath(name)); if (e) return e; try { e = this.map.get(normPath(decodeURIComponent(name))); } catch {}
+    // A folder served by the local server is not listed up front; the server finds each file when it is asked for.
+    if (!e && this.lazy && name) { const p = String(name).replace(/\\/g, '/').replace(/^\/+/, ''); e = { path: p, url: this.url(p) }; }
+    return e || null;
+  }
   has(n) { return !!this.entry(n); }
   async file(n) { const e = this.entry(n); return e && !e.url ? (e.handle ? e.handle.getFile() : e.file) : null; }
   url(n) { return `${location.origin}/__game__/${this.sid}/${String(n).replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/')}`; }
@@ -26,12 +31,22 @@ export class GameFS {
   mainGame() { const g = this.gameFiles(); if (!g.length) return null; return g.find((e) => /(^|\/)game\.qsp$/i.test(e.path)) || (g.length === 1 || g[0].path.split('/').length < g[1].path.split('/').length ? g[0] : null); }
   addRemote(path, url, size) { path = path.replace(/\\/g, '/').replace(/^\/+/, ''); this.map.set(normPath(path), { path, url, size }); }
   async fileOrUrl(n) { const e = this.entry(n); if (e?.url) return { url: e.url }; if (this.registered) return { url: this.url(e ? e.path : n) }; if (!e) return null; return { file: e.handle ? await e.handle.getFile() : e.file }; }
-  async bytes(n) { const e = this.entry(n); if (!e) return null; if (e.url) return new Uint8Array(await (await fetch(e.url)).arrayBuffer()); return new Uint8Array(await (await this.file(n)).arrayBuffer()); }
+  async bytes(n) { const e = this.entry(n); if (!e) return null; if (e.url) { const r = await fetch(e.url); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } return new Uint8Array(await (await this.file(n)).arrayBuffer()); }
   static async fromLocalServer(listUrl) {
-    const j = await (await fetch(listUrl)).json(), fs = new GameFS(j.name || '');
-    fs.sid = j.sid; fs.remote = true;
-    for (const f of j.files) fs.addRemote(f.path, `${location.origin}/__game__/${j.sid}/${f.path.split('/').map(encodeURIComponent).join('/')}`, f.size);
+    const r = await fetch(listUrl); if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
+    return GameFS.fromServed(await r.json());
+  }
+  /** A folder the local server serves: a full file list (the demo) or, for real games, just the game files in it. */
+  static fromServed(j) {
+    const fs = new GameFS(j.name || ''); fs.sid = j.sid; fs.remote = true; fs.lazy = !j.files; fs.dir = j.dir || null; fs.openFile = j.file || null; fs.openedPath = j.path || null;
+    for (const f of j.files || j.games || []) fs.addRemote(f.path, fs.url(f.path), f.size);
     return fs;
+  }
+  /** Browser mode: ask the local server to serve the folder of this game (or this folder), as `serve.mjs <path>` does. */
+  static async openPath(path) {
+    const r = await fetch('/__fs__/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+    const j = await r.json().catch(() => ({ error: r.statusText })); if (!r.ok) throw new Error(j.error || 'Could not open ' + path);
+    return GameFS.fromServed(j);
   }
   /** Electron: let the local server serve this folder, so sandboxed game views can load media directly. */
   async register() {
@@ -39,7 +54,7 @@ export class GameFS {
     const first = [...this.map.values()].find((e) => e.file); if (!first) return;
     const full = host.pathFor(first.file).replace(/\\/g, '/'); if (!full || !full.endsWith(first.path)) return;
     const root = full.slice(0, full.length - first.path.length).replace(/\/$/, '') || '/';
-    try { await host.register(this.sid, root); this.registered = true; } catch (e) { console.warn('register failed', e); }
+    try { await host.register(this.sid, root); this.registered = true; this.lazy = true; } catch (e) { console.warn('register failed', e); }
   }
   static fromFiles(files) {
     const arr = [...files], fs = new GameFS(), rel = arr.map((f) => f.webkitRelativePath || f.name);

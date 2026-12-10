@@ -15,12 +15,12 @@ class Base {
 class ViewPanel extends Base {
   constructor(app, id, key) {
     super(app, id); this.key = key;
-    this.view = new GameView({ onExec: (c) => app.execCode(c), onZoom: (s) => app.zoom(s), onKey: (k) => app.onKey(k), onOpen: (u) => app.openUrl(u), onClick: () => app.onUserClick() });
+    this.view = new GameView({ onExec: (c) => app.execCode(c), onZoom: (s) => app.zoom(s), onKey: (k) => app.onKey(k), onOpen: (u) => app.openUrl(u), onClick: () => app.onUserClick(), onNeed: (p) => app.fileBlob(p) });
     this.element.append(this.view.el);
   }
   update(snap) {
     const s = snap.style, fs = this.app.fs;
-    if (fs) this.view.setBase(fs.baseUrl);
+    if (fs) this.view.setBase(fs.baseUrl, !fs.registered && !fs.remote);
     const text = this.key === 'main' ? snap.mainDesc : snap.varsDesc;
     if (text !== undefined) this.view.setText(text, { useHtml: s.useHtml, noScroll: s.noScroll });
     this.view.setHead(s.useHtml && this.app.fs ? (this.key === 'main' ? s.mainHead : s.statHead) : '');

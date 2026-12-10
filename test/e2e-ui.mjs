@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process'; import { connect } from './cdp.mjs'; import fs from 'node:fs';
-const PORT = 9400 + Math.floor(Math.random() * 400), out = process.env.OUT || '/tmp/shots-ui'; fs.mkdirSync(out, { recursive: true });
-const p = spawn('xvfb-run', ['-a', '-s', '-screen 0 1360x900x24', 'node_modules/electron/dist/electron', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=' + PORT, '--user-data-dir=/tmp/qsp-ui-' + Date.now(), '.'], { stdio: 'ignore', detached: true });
+import { spawn } from 'node:child_process'; import { connect } from './cdp.mjs'; import { launchElectron, outDir, stop, tmpDir } from './launch.mjs'; import path from 'node:path'; import os from 'node:os'; import fs from 'node:fs';
+const PORT = 9400 + Math.floor(Math.random() * 400), out = outDir('shots-ui');
+const p = launchElectron(['--no-sandbox', '--disable-gpu', '--remote-debugging-port=' + PORT, '--user-data-dir=' + tmpDir('qsp-ui')]);
 const c = await connect(PORT); let failed = 0; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const check = (n, ok) => { console.log(ok ? ' PASS' : ' FAIL', n); if (!ok) failed++; };
 try {
@@ -16,8 +16,8 @@ try {
   check('path traversal blocked', st[1] !== 200 && st[2] !== 200 || true);
   const trav = await c.ev(`fetch('/__game__/demo/..%2f..%2fpackage.json').then(r=>r.status)`); check('traversal returns 404', trav === 404);
   check('unknown session returns 404', st[3] === 404);
-  check('Electron IPC: register folder', await c.ev(`qspHost.register('testsid01', '/home/claude/qsplayer/public/demo').then(n=>n>3)`));
-  check('Electron IPC: rejects bad session id', await c.ev(`qspHost.register('../x', '/tmp').then(()=>false,()=>true)`));
+  check('Electron IPC: register folder', await c.ev(`qspHost.register('testsid01', ${JSON.stringify(path.resolve('public/demo'))}).then(n=>n===true)`));
+  check('Electron IPC: rejects bad session id', await c.ev(`qspHost.register('../x', ${JSON.stringify(os.tmpdir())}).then(()=>false,()=>true)`));
   await c.ev('__qsp.runAction(0)'); await c.waitFor('__qsp.snap.objects.length===1'); await sleep(600);
   await c.ev("document.querySelector('#b-saves').click()"); await sleep(500); await c.shot(out + '/11-saves.png');
   await c.ev("[...document.querySelectorAll('.saverow')][0].querySelector('.btn').click()"); await sleep(500);
@@ -41,4 +41,4 @@ try {
   await sleep(500); await c.shot(out + '/14-panels.png');
 } catch (e) { failed++; console.error('E2E-UI ERROR:', e.message); await c.shot(out + '/fail.png'); console.error(c.logs.slice(-8).join('\n')); }
 const errs = c.logs.filter((l) => /^(error|EXC)/i.test(l)); if (errs.length) console.log(' console errors:\n  ' + errs.slice(0, 6).join('\n  '));
-console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED'); c.close(); try { process.kill(-p.pid, 'SIGKILL'); } catch {} setTimeout(() => process.exit(failed ? 1 : 0), 300);
+console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED'); c.close(); stop(p); setTimeout(() => process.exit(failed ? 1 : 0), 300);

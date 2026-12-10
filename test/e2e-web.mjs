@@ -1,0 +1,62 @@
+// Browser mode (tools/serve.mjs) end to end: the Open dialog, a game served from its own folder (CSS url() images, @import,
+// wrong-case paths), recent games, ?open=, and the drag-and-drop fallback. Needs Chrome or Edge: set CHROME to its path if it is not found.
+import { spawn } from 'node:child_process'; import { createRequire } from 'node:module'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { connect } from './cdp.mjs'; import { chromePath, outDir, stop, tmpDir } from './launch.mjs';
+const { start } = createRequire(import.meta.url)('../electron/server.cjs');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qsp-web-')), games = path.join(tmp, 'Games'), game = path.join(games, 'My Game');
+fs.cpSync('public/demo', game, { recursive: true }); fs.renameSync(path.join(game, 'game.qsp'), path.join(game, 'Story.qsp')); fs.rmSync(path.join(game, 'files.json'));
+fs.writeFileSync(path.join(game, 'css/demo.css'), '@import "extra.css";\n' + fs.readFileSync(path.join(game, 'css/demo.css'), 'utf8') + '.grid div{background-image:url("../IMG/Key.PNG")}\n');
+fs.writeFileSync(path.join(game, 'css/extra.css'), '.title{border-bottom:3px solid red;background-image:url(../img/logo.png)}\n');
+fs.writeFileSync(path.join(game, 'notes.txt'), 'not a game');
+const out = outDir('shots-web');
+const log = [];
+const r = await start({ publicDir: path.resolve('public'), port: 0, browse: true, startDir: games });
+r.server.on('request', (req, res) => res.on('finish', () => log.push(res.statusCode + ' ' + decodeURIComponent(req.url))));
+const PORT = 9300 + Math.floor(Math.random()*500), sleep = (ms) => new Promise((x) => setTimeout(x, ms));
+const ch = spawn(chromePath(), ['--headless=new','--no-sandbox','--disable-gpu','--window-size=1300,850','--remote-debugging-port='+PORT,'--user-data-dir='+tmpDir('chr'), `http://127.0.0.1:${r.port}/`], { stdio: 'ignore' });
+const c = await connect(PORT); let failed = 0; const check = (n, ok) => { console.log(ok ? ' PASS' : ' FAIL', n); if (!ok) failed++; };
+try {
+  await c.waitFor('!!window.__qsp && document.querySelector("#w-file").textContent === "Open game…"');
+  check('browser mode detected', true);
+  await c.ev("document.querySelector('#w-file').click()"); await c.waitFor("document.querySelectorAll('.fb-item').length > 0");
+  check('file browser starts in startDir', await c.ev("document.querySelector('.fb-path').value") === games);
+  await c.ev("[...document.querySelectorAll('.fb-item')].find(b=>b.textContent.includes('My Game')).click()");
+  await c.waitFor("[...document.querySelectorAll('.fb-item')].some(b=>b.textContent.includes('Story.qsp'))");
+  check('browser lists only folders and games', await c.ev("[...document.querySelectorAll('.fb-item')].map(b=>b.textContent).join(',')") === '📁css,📁img,📁sfx,📁video,🎮Story.qsp');
+  await c.shot(out + '/01-browser.png');
+  const t0 = Date.now();
+  await c.ev("[...document.querySelectorAll('.fb-item')].find(b=>b.textContent.includes('Story.qsp')).click()");
+  await c.waitFor('!!(__qsp.snap && __qsp.snap.mainDesc && __qsp.hist.count > 0)');
+  console.log('   open -> game running', Date.now() - t0, 'ms');
+  check('picked qsp auto-selected', await c.ev('__qsp.gameFile') === 'Story.qsp');
+  await sleep(2000);
+  const pr = await c.ev('__qsp.panels.main.view.probeNow()');
+  check('image in game text loads', pr?.img?.w > 0); check('external CSS applies', pr?.logoRadius === '12px'); check('video plays', pr?.video?.rs >= 2);
+  const ok = (s) => log.some((l) => l.startsWith('200') && l.includes(s));
+  check('CSS-referenced image served (wrong case path)', ok('/IMG/Key.PNG'));
+  check('@import css served', ok('css/extra.css')); check('image referenced from imported CSS served', ok('/img/logo.png'));
+  await c.shot(out + '/02-game.png');
+  await c.ev('location.href = "/"'); await sleep(1500); await c.waitFor('!!window.__qsp && document.querySelectorAll(".wrec").length > 0');
+  check('recent game on welcome screen', await c.ev('document.querySelector(".wrec").textContent') === 'Story');
+  await c.shot(out + '/03-welcome.png');
+  await c.ev(`location.href = "/?open=" + encodeURIComponent(${JSON.stringify(game)})`); await sleep(500);
+  await c.waitFor('!!(window.__qsp && __qsp.snap && __qsp.snap.mainDesc)'); check('?open=<folder> picks its only game', await c.ev('__qsp.gameFile') === 'Story.qsp');
+  const st = await c.ev(`Promise.all([fetch('/__fs__/list?dir=/etc').then(r=>r.status), fetch('/__fs__/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/etc/passwd'})}).then(r=>r.status), fetch(__qsp.fs.baseUrl+'..%2f..%2fetc/passwd').then(r=>r.status), fetch(__qsp.fs.baseUrl+'../Games/My Game/Story.qsp').then(r=>r.status)])`);
+  check('non-game file refused', st[1] === 400); check('traversal refused', st[2] === 404);
+  console.log('   statuses', st);
+  // Plain-browser fallback (files held by the page, e.g. dropped): CSS url()s and @imports must still resolve.
+  log.length = 0;
+  await c.ev(`(()=>{window.__needs=[];const v=__qsp.panels.main.view,o=v.cb.onNeed;v.cb.onNeed=(p)=>{__needs.push(p);return o(p)}})()`);
+  await c.ev(`(async()=>{const fs=new __qsp.GameFS('drop');for(const p of ['Story.qsp','css/demo.css','css/extra.css','img/logo.png','img/key.png','video/clip.webm','sfx/tone.wav']){const b=await (await fetch(__qsp.fs.url(p))).blob();fs.add(p,new File([b],p.split('/').pop()))}await __qsp.openFS(fs)})()`);
+  await c.waitFor('__qsp.fs.label === "drop" && !!(__qsp.snap && __qsp.snap.mainDesc)'); await sleep(2500);
+  const pr2 = await c.ev('__qsp.panels.main.view.probeNow()');
+  check('local mode: image + CSS', pr2?.img?.w > 0 && pr2?.logoRadius === '12px');
+  check('local mode: no game-file requests hit the server', !log.some((l) => l.includes('/__game__/') && !l.startsWith('200')));
+  const needs = await c.ev('window.__needs'); console.log('   needed', JSON.stringify(needs));
+  const bg = [needs.includes('IMG/Key.PNG') && needs.includes('css/extra.css') && needs.includes('css/demo.css')];
+  check('local mode: CSS url() and @import fetched from local files', bg[0]);
+  await c.shot(out + '/04-local.png');
+  console.log(c.logs.filter(l=>!/DevTools/.test(l)).slice(-8).join('\n'));
+} catch (e) { console.log('ERROR', e.message); console.log(c.logs.join('\n')); failed++; }
+console.log(log.filter(l=>!l.startsWith('200')&&!l.startsWith('304')).join('\n'));
+stop(ch); r.server.close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log(failed ? failed + ' FAILED' : 'ALL PASS'); process.exit(failed ? 1 : 0);

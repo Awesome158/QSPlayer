@@ -10,6 +10,10 @@ import { qspColor } from './util/text.js';
 import { themeCss } from './ui/gameview.js';
 import { createPanel, PANELS } from './ui/panels.js';
 import { h, modal, message, prompt, menuDialog, toast, popup, modalOpen, gameText } from './ui/dialogs.js';
+import { browseForGame } from './ui/browser.js';
+
+/** The desktop app: it opens games through its own file dialog and serves their folders itself, so it needs no folder picker. */
+const DESKTOP = !!window.qspHost;
 
 const WIN_IDS = { 1: 'main', 2: 'stats', 4: 'actions', 8: 'objects', 16: 'input', 32: 'view' };
 const stripTags = (s) => String(s).replace(/<[^>]*>/g, '');
@@ -24,6 +28,12 @@ const app = {
     const p = app.fs.pathFromUrl(u) ?? (/^(https?:|data:|blob:)/i.test(u) ? null : u);
     if (p == null) return u;
     return (await app.fs.blobUrl(p).catch(() => null)) || app.fs.url(p);
+  },
+  /** The bytes of a game file, for views that cannot load it from the local server (browser mode). */
+  async fileBlob(p) {
+    const e = app.fs?.entry(p); if (!e) return null;
+    if (e.url) { const r = await fetch(e.url); return r.ok ? r.blob() : null; }
+    return app.fs.file(p);
   },
   resolveUrl: (u) => (!u ? '' : /^(https?:|data:|blob:)/i.test(u) || !app.fs ? u : app.fs.url(u)),
   panelReady(p) { app.panels[p.id] = p; if (app.snap) p.update(app.snap); app.applyTheme(); if (app.hidden[p.id]) app.setPanelVisible(p.id, false); },
@@ -170,7 +180,7 @@ async function loadGame(fs, entry) {
   if (app.fs && app.fs !== fs) app.fs.revokeBlobs();
   fsRegistry.set(fs.sid, fs); app.fs = fs; app.gameFile = entry.path; app.gameName = ''; app.snap = null;
   app.gameId = `${fs.label}|${entry.path}`; $('#welcome').hidden = true; updateTitle();
-  for (const id of ['main', 'stats']) app.panels[id]?.view.setBase(fs.baseUrl);
+  for (const id of ['main', 'stats']) app.panels[id]?.view.setBase(fs.baseUrl, !fs.registered && !fs.remote);
   let bytes = await fs.bytes(entry.path);
   if (!bytes) { toast('Cannot read ' + entry.path); return; }
   app.saveCtx = { locNames: gameLocNames(bytes), crc: gameCrc(bytes) };
@@ -191,6 +201,8 @@ async function reloadEngine(restoreLast) {
 }
 async function openFS(fs) {
   await fs.register();
+  // Files the page holds itself (dropped or picked in a plain browser) reach the game views through the service worker.
+  if (!fs.registered && !fs.remote) await swReady;
   let entry = fs.mainGame();
   if (!entry) {
     const g = fs.gameFiles(); if (!g.length) { toast('No .qsp game file found'); return; }
@@ -334,8 +346,31 @@ function openHelp() {
 
 /* ---------- toolbar / menus ---------- */
 const fileItem = (label, fn, hint) => ({ label, onClick: fn, hint });
-async function openGameFiles() { const f = await pickFiles('.qsp,.gam', true); if (f.length) await openFS(GameFS.fromFiles(f)); }
-async function openGameFolder() { const f = await pickFiles('', true, true); if (f.length) await openFS(GameFS.fromFiles(f)); }
+/** Browser mode served by tools/serve.mjs: the local server can browse this machine and serve any game folder. */
+let browseCaps = null;
+const canBrowse = () => (browseCaps ||= DESKTOP ? Promise.resolve(false) : fetch('/__fs__/caps').then((r) => r.ok).catch(() => false));
+const recent = () => kv.get('recent', []);
+function remember(fs) {
+  kv.set('browseDir', fs.dir);
+  const item = { path: fs.openedPath, name: fs.openFile ? fs.openFile.replace(/\.(qsp|gam)$/i, '') : fs.label };
+  kv.set('recent', [item, ...recent().filter((r) => r.path !== item.path)].slice(0, 8));
+}
+/** Open a game file or folder by its path on this machine, serving its folder exactly as `node tools/serve.mjs <path>` does. */
+async function openServed(path) {
+  if (!path) return;
+  let fs; try { fs = await GameFS.openPath(path); } catch (e) { toast(String(e.message || e)); kv.set('recent', recent().filter((r) => r.path !== path)); return; }
+  remember(fs);
+  const e = fs.openFile && fs.entry(fs.openFile);
+  await (e ? loadGame(fs, e) : openFS(fs));
+}
+async function openGameFiles() {
+  if (await canBrowse()) return openServed(await browseForGame({ startDir: kv.get('browseDir') }));
+  const f = await pickFiles('.qsp,.gam', true); if (f.length) await openFS(GameFS.fromFiles(f));
+}
+async function openGameFolder() {
+  if (await canBrowse()) return openServed(await browseForGame({ startDir: kv.get('browseDir'), folder: true }));
+  const f = await pickFiles('', true, true); if (f.length) await openFS(GameFS.fromFiles(f));
+}
 async function openDemo() { await openFS(await GameFS.fromLocalServer('/demo/files.json')); }
 function layoutMenu(a) {
   const nl = namedLayouts();
@@ -349,12 +384,20 @@ function layoutMenu(a) {
 }
 function panelsMenu(a) { popup(a, Object.entries(PANELS).map(([id, p]) => ({ label: p.title, checked: !!app.api.getPanel(id), onClick: () => { const pn = app.api.getPanel(id); if (pn) { pn.api.close(); delete app.hidden[id]; } else { addPanelAuto(id); if (app.snap) app.panels[id]?.update(app.snap); } } }))); }
 function initToolbar() {
-  $('#b-open').onclick = (e) => popup(e.currentTarget, [fileItem('Open game file…', openGameFiles, 'Ctrl+O'), fileItem('Open game folder…', openGameFolder), { sep: true }, fileItem('Play the demo game', openDemo)]);
+  $('#b-open').onclick = async (e) => {
+    const a = e.currentTarget, browse = await canBrowse(), rec = browse ? recent() : [];
+    popup(a, [fileItem(DESKTOP ? 'Open game file…' : 'Open game…', openGameFiles, 'Ctrl+O'), ...(DESKTOP ? [] : [fileItem('Open game folder…', openGameFolder)]),
+      ...(rec.length ? [{ sep: true }, { header: 'Recent' }, ...rec.map((r) => ({ label: r.name, onClick: () => openServed(r.path) }))] : []),
+      { sep: true }, fileItem('Play the demo game', openDemo)]);
+  };
   $('#b-restart').onclick = () => app.restart(); $('#b-saves').onclick = () => app.openSaves();
   $('#b-back').onclick = () => app.rollback(-1); $('#b-fwd').onclick = () => app.rollback(1);
   $('#b-layout').onclick = (e) => layoutMenu(e.currentTarget); $('#b-panels').onclick = (e) => panelsMenu(e.currentTarget);
   $('#b-settings').onclick = openSettings; $('#b-help').onclick = openHelp;
   $('#w-file').onclick = openGameFiles; $('#w-folder').onclick = openGameFolder; $('#w-demo').onclick = openDemo;
+  if (DESKTOP) { $('#w-folder').remove(); $('#w-hint').textContent = 'Images, sounds and videos next to the game are found automatically.'; }
+  else canBrowse().then((b) => { if (!b) return; $('#w-file').textContent = 'Open game…'; $('#w-hint').textContent = 'The game\'s whole folder is served, so its images, CSS, sounds and videos load.';
+    const rec = recent().slice(0, 4); if (rec.length) $('#w-recent').replaceChildren(h('div', { class: 'whint' }, 'Recent'), ...rec.map((r) => h('button', { class: 'btn wrec', title: r.path, onclick: () => openServed(r.path) }, r.name))); });
   app.hist.onchange = (hs) => { $('#b-back').disabled = !hs.canBack; $('#b-fwd').disabled = !hs.canForward; app.panels.history?.render(); };
   app.hist.onchange(app.hist);
 }
@@ -380,18 +423,18 @@ onSettings((s, p) => { app.audio.setMaster(s.volume); app.hist.configure({ depth
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => settings.theme === 'system' && app.applyChrome());
 
 /* ---------- boot ---------- */
+let swReady = Promise.resolve();
 async function boot() {
-  if ('serviceWorker' in navigator) {
-    await navigator.serviceWorker.register('/sw.js');
-    await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller) await Promise.race([new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })), new Promise((r) => setTimeout(r, 1500))]);
-  }
+  // The service worker only matters for files the page holds itself; never hold up startup for it.
+  if ('serviceWorker' in navigator) swReady = navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => navigator.serviceWorker.controller ||
+    Promise.race([new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })), new Promise((r) => setTimeout(r, 1500))])).catch((e) => console.warn('service worker', e));
   serveGameFiles((sid) => fsRegistry.get(sid));
   initDock(); initToolbar(); app.audio.setMaster(settings.volume); app.hist.configure({ depth: settings.historyDepth, budgetMB: settings.historyBudgetMB }); app.applyChrome();
   const q = new URLSearchParams(location.search);
   if (q.has('local')) {
-    try { const fs = await GameFS.fromLocalServer('/__local__/__list'), f = q.get('file'); const e = f ? fs.entry(f) : null; await (e ? loadGame(fs, e) : openFS(fs)); } catch (e) { toast('Could not open the game folder'); console.error(e); }
-  } else if (q.has('demo')) await openDemo();
-  window.__qsp = app;
+    try { const fs = await GameFS.fromLocalServer('/__local__/__list'), f = q.get('file') || fs.openFile; const e = f ? fs.entry(f) : null; await (e ? loadGame(fs, e) : openFS(fs)); } catch (e) { toast('Could not open the game folder'); console.error(e); }
+  } else if (q.has('open')) await openServed(q.get('open'));
+  else if (q.has('demo')) await openDemo();
+  app.openFS = openFS; app.GameFS = GameFS; window.__qsp = app;
 }
 boot().catch((e) => { document.body.prepend(h('pre', { class: 'code', style: 'padding:12px;color:#f66' }, 'Startup failed: ' + (e.stack || e))); });

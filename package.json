@@ -10,7 +10,8 @@
     "web": "npm run build && node tools/serve.mjs",
     "engine": "bash engine/build.sh all",
     "test": "node test/core.test.mjs && node test/demo.test.mjs && node test/util.test.mjs && node test/saveconv.test.mjs",
-    "test:e2e": "node test/e2e.mjs && node test/e2e-ui.mjs",
+    "test:e2e": "node test/e2e.mjs && node test/e2e-ui.mjs && node test/e2e-web.mjs",
+    "test:web": "npm run build && node test/e2e-web.mjs",
     "dist": "npm run build && electron-builder",
     "pack": "npm run build && electron-builder --dir"
   },

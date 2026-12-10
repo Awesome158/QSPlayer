@@ -24,6 +24,8 @@ async function serveGame(req, url) {
   if (!m) return new Response('bad request', { status: 400 });
   let path; try { path = m[2].split('/').map(decodeURIComponent).join('/'); } catch { path = m[2]; }
   const found = await askPages(m[1], path), file = found && found.file;
+  // Not one of the page's own files: the local server may serve this folder itself.
+  if (!found) { try { return await fetch(req); } catch { /* offline: fall through to 404 */ } }
   const base = { 'Cross-Origin-Resource-Policy': 'cross-origin', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
   if (found && found.url) { const h = new Headers(); if (req.headers.get('range')) h.set('range', req.headers.get('range')); const r = await fetch(found.url, { headers: h }); const hh = new Headers(r.headers); for (const k in base) hh.set(k, base[k]); return new Response(r.body, { status: r.status, headers: hh }); }
   if (!file) return new Response('not found', { status: 404, headers: base });
